@@ -3,11 +3,8 @@ import { createHmac } from "node:crypto";
 /**
  * The caller's IP. On Vercel the platform sets `x-real-ip` and overwrites
  * `x-forwarded-for` at its edge, so a client cannot spoof either there.
- *
- * shortcut: trusts proxy headers, which any client can set when the app runs
- * without Vercel in front. upgrade: if the app is ever served from another
- * host, read the IP from that host's trusted header or the socket instead.
  */
+// shortcut: trusts proxy headers, which any client can forge without Vercel in front. upgrade: the day the app is served from any host other than Vercel, read that host's trusted header or the socket.
 export function clientIp(headers: Headers): string {
   const real = headers.get("x-real-ip")?.trim();
   if (real) return real;

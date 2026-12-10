@@ -25,9 +25,7 @@ export class PgLimitStore implements LimitStore {
   ) {}
 
   async hit(key: string, windowStart: Date): Promise<number> {
-    // shortcut: old windows are swept on ~1% of hits instead of by a job, so
-    // the table can hold a few hours of stale rows. upgrade: if
-    // rate_limit_hits passes ~1M rows, move the sweep to a Vercel schedule.
+    // shortcut: stale windows are swept on ~1% of hits, not by a job. upgrade: when rate_limit_hits passes ~1M rows, sweep from a Vercel schedule.
     if (this.random() < 0.01) {
       await this.db
         .delete(rateLimitHits)

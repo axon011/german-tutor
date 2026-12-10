@@ -131,11 +131,8 @@ export async function guardLlmRequest(
 /**
  * Token estimate for when a provider reports nothing (a call aborted before
  * its final usage chunk, or a provider without usage).
- *
- * shortcut: ~4 characters per token is a rough average for German and English
- * text and ignores reasoning tokens. upgrade: if the audit log shows more than
- * ~5% of rows estimated, count with the model's tokenizer instead.
  */
+// shortcut: 4 chars per token is a rough German/English average and ignores reasoning tokens. upgrade: when >5% of audit rows are aborted calls, count with the model's tokenizer.
 export function estimateTokens(chars: number): number {
   return Math.ceil(chars / 4);
 }
@@ -155,10 +152,8 @@ export async function defaultGuardDeps(): Promise<GuardDeps> {
   if (hasDb()) {
     store = new PgLimitStore(getDb());
   } else {
-    // shortcut: without DATABASE_URL limits live in this process's memory,
-    // so each serverless instance counts separately and a restart resets
-    // them. upgrade: never deploy without DATABASE_URL; this path is for
-    // `npm run dev` with an empty .env.local.
+    // Without DATABASE_URL (npm run dev with an empty .env.local):
+    // shortcut: limits live in this process's memory, per instance, reset on restart. upgrade: the moment a deployment runs without DATABASE_URL, make that deployment refuse LLM calls instead.
     memoryStore ??= new MemoryLimitStore();
     store = memoryStore;
   }

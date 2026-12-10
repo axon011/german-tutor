@@ -12,12 +12,10 @@
  * Rates use fixed one-minute windows (one atomic upsert per check). Token
  * and spend checks compare what was already recorded today against the cap.
  *
- * shortcut: budget checks read the total before the call and the call's
- * tokens are added after it, so N concurrent requests can overshoot a cap by
- * up to N × (max tokens per request). upgrade: if the global cap is ever
- * overshot by more than ~10%, reserve maxOutputTokens up front in the same
- * upsert and refund the unused part afterwards.
+ * Budgets are read before the call and charged after it, so N concurrent
+ * requests can overshoot a cap by up to N × (max tokens per request).
  */
+// shortcut: check-then-charge budgets can overshoot under concurrency. upgrade: when a day's global spend ends >10% over the cap, reserve maxOutputTokens in the checking upsert and refund the rest.
 
 import type { LimitConfig } from "./config";
 import type { LimitStore, Outcome } from "./store";
