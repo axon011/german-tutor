@@ -155,14 +155,14 @@ export interface FocusRecommendation {
 }
 
 /** 7-day half-life: an error from a week ago counts half as much as today's. */
-const HALF_LIFE_DAYS = 7;
+export const HALF_LIFE_DAYS = 7;
 const MS_PER_DAY = 86_400_000;
 const MIN_RECORDS = 3;
 
 /**
  * The rule-based recommender (slice 2.5 v0). Deliberately NOT an LLM call.
  *
- *   weight(record) = exp(-ageDays / 7)
+ *   weight(record) = 2^(-ageDays / 7)        (= exp(-ageDays · ln2 / 7))
  *   score(type)    = Σ weight over records of that type
  *   focus          = argmax score,  share = score / Σ all scores
  *
@@ -175,6 +175,12 @@ const MIN_RECORDS = 3;
  *
  * Returns null below MIN_RECORDS, where any ranking would be noise.
  */
+export function recencyWeight(ageDays: number): number {
+  // 2^(-t/h) halves every h days. (exp(-t/h) would halve every h·ln2 ≈ 4.85
+  // days for h = 7, which is what an earlier version of this code did.)
+  return Math.pow(2, -ageDays / HALF_LIFE_DAYS);
+}
+
 export function computeFocus(
   records: ErrorRecord[],
   now: number = Date.now(),
@@ -187,7 +193,7 @@ export function computeFocus(
 
   for (const r of records) {
     const ageDays = Math.max(0, (now - r.ts) / MS_PER_DAY);
-    const weight = Math.exp(-ageDays / HALF_LIFE_DAYS);
+    const weight = recencyWeight(ageDays);
     scores.set(r.type, (scores.get(r.type) ?? 0) + weight);
     counts.set(r.type, (counts.get(r.type) ?? 0) + 1);
     total += weight;

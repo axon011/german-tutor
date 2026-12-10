@@ -17,6 +17,7 @@ import type {
   WordReviewQuality,
 } from "../path/types";
 import { newCardState, review } from "../srs";
+import { compareAndSet } from "./cas";
 import { getDb } from "./index";
 import { listDueCards } from "./progress";
 import { dailyActivity, lessonProgress, wordCards } from "./schema";
@@ -143,19 +144,27 @@ export async function reviewWord(
 ): Promise<boolean> {
   const db = getDb();
   const owned = and(eq(wordCards.id, id), eq(wordCards.userId, userId));
-  const [row] = await db.select().from(wordCards).where(owned).limit(1);
-  if (!row) return false;
-  const next = review(toWord(row), quality, now);
-  await db
-    .update(wordCards)
-    .set({
-      ease: next.ease,
-      intervalDays: next.intervalDays,
-      reps: next.reps,
-      lapses: next.lapses,
-      dueAt: new Date(next.dueAt),
-    })
-    .where(owned);
+  const result = await compareAndSet(
+    async () => (await db.select().from(wordCards).where(owned).limit(1))[0],
+    async (row) => {
+      const next = review(toWord(row), quality, now);
+      const changed = await db
+        .update(wordCards)
+        .set({
+          ease: next.ease,
+          intervalDays: next.intervalDays,
+          reps: next.reps,
+          lapses: next.lapses,
+          dueAt: new Date(next.dueAt),
+        })
+        // Only if nobody reviewed the word since we read it (see lib/db/cas.ts).
+        .where(and(owned, eq(wordCards.reps, row.reps), eq(wordCards.dueAt, row.dueAt)))
+        .returning({ id: wordCards.id });
+      return changed.length > 0;
+    },
+  );
+  if (result === "missing") return false;
+  if (result === "conflict") throw new Error("review conflict: word kept changing");
   await bumpActivity(userId, day, { reviews: 1 });
   return true;
 }

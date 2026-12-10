@@ -6,6 +6,7 @@
 
 import type { z } from "zod";
 import { auth, getUserId } from "../auth";
+import { bodyErrorResponse, readJsonCapped } from "../guard/body";
 import { isBetaLogin } from "../path/beta";
 
 export async function requireUser(): Promise<string | Response> {
@@ -33,28 +34,19 @@ export async function requireBetaUser(): Promise<string | Response> {
 }
 
 /**
- * Read and validate a JSON body. The byte cap is checked on the raw text
- * before parsing, so an oversized body is never materialised as objects.
+ * Read and validate a JSON body. The byte cap is enforced while the body
+ * streams in (lib/guard/body.ts), so an oversized body is never buffered.
  */
 export async function readBody<S extends z.ZodType>(
   req: Request,
   schema: S,
   maxBytes: number,
 ): Promise<z.infer<S> | Response> {
-  let text: string;
-  try {
-    text = await req.text();
-  } catch {
-    return Response.json({ error: "Unreadable body" }, { status: 400 });
-  }
-  if (text.length > maxBytes) {
-    return Response.json({ error: "Payload too large" }, { status: 413 });
-  }
   let json: unknown;
   try {
-    json = JSON.parse(text);
-  } catch {
-    return Response.json({ error: "Invalid JSON" }, { status: 400 });
+    json = await readJsonCapped(req, maxBytes);
+  } catch (err) {
+    return bodyErrorResponse(err);
   }
   const parsed = schema.safeParse(json);
   if (!parsed.success) {
