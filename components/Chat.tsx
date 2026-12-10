@@ -1,5 +1,11 @@
 "use client";
 
+import { fetchLlm, refusalMessage } from "@/lib/guard/client";
+import {
+  HISTORY_WINDOW,
+  MAX_ASSISTANT_CHARS,
+  MAX_USER_CHARS,
+} from "@/lib/guard/shared";
 import { useEffect, useRef, useState } from "react";
 import type { ChatMessage } from "@/lib/llm/provider";
 import type { CorrectionError } from "@/lib/corrector";
@@ -159,7 +165,7 @@ export function Chat({
     const context = lastReply?.content
       ? splitTranslation(lastReply.content).german.slice(0, 400)
       : "";
-    fetch("/api/correct", {
+    fetchLlm("/api/correct", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -179,16 +185,23 @@ export function Chat({
       .catch(() => {});
 
     try {
-      const res = await fetch("/api/chat", {
+      const res = await fetchLlm("/api/chat", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          messages: history,
+          // The server only ever uses the last HISTORY_WINDOW turns, and
+          // refuses an assistant turn longer than any reply it would send.
+          messages: history.slice(-HISTORY_WINDOW).map((m) =>
+            m.role === "assistant"
+              ? { ...m, content: m.content.slice(0, MAX_ASSISTANT_CHARS) }
+              : m,
+          ),
           level,
           ...(activeLesson ? { lessonId: activeLesson } : {}),
         }),
       });
-      if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) throw new Error(await refusalMessage(res));
+      if (!res.body) throw new Error(`HTTP ${res.status}`);
 
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
@@ -371,7 +384,7 @@ export function Chat({
           value={input}
           onChange={(e) => setInput(e.target.value)}
           placeholder="Write in German…"
-          maxLength={4000}
+          maxLength={MAX_USER_CHARS}
           autoFocus
         />
         <button
