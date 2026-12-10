@@ -2,10 +2,12 @@ import type { LLMProvider } from "./provider";
 import { ClaudeCodeProvider } from "./claude-code";
 import { GeminiProvider } from "./gemini";
 import { GroqProvider, type GroqOptions } from "./groq";
+import { GatewayProvider } from "./gateway";
 
 /**
  * Provider selection: LLM_PROVIDER=claude-code (local dev) | groq (Vercel
- * deployment) | gemini (fallback, kept working behind the same interface).
+ * deployment) | gateway (Groq via llm-gateway, traced + priced) | gemini
+ * (fallback, kept working behind the same interface).
  *
  * One instance PER ROLE, not per process. ClaudeCodeProvider keeps a single
  * live CLI session bound to the system prompt it was spawned with, serialized
@@ -52,6 +54,14 @@ export function getProvider(role: ProviderRole): LLMProvider {
     case "groq":
       // Groq free tier (no card). Stateless HTTPS like Gemini.
       provider = new GroqProvider(GROQ_OPTIONS[role]);
+      break;
+    case "gateway":
+      // Same Groq model and sampling, but through llm-gateway so every call
+      // is traced and priced (GET {GATEWAY_URL}/v1/usage).
+      provider = new GatewayProvider({
+        route: role === "conversation" ? "tutor.reply" : "tutor.correct",
+        ...GROQ_OPTIONS[role],
+      });
       break;
     default:
       throw new Error(`Unknown LLM_PROVIDER: ${name}`);
