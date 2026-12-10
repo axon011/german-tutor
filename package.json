@@ -7,6 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "typecheck": "next typegen && tsc --noEmit",
     "test:llm": "tsx scripts/test-claude-code.ts",
     "test": "vitest run",
     "audio:build": "tsx scripts/audio/list-texts.ts && python scripts/audio/generate.py",
