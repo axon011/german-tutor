@@ -1,4 +1,9 @@
-import type { ChatMessage, LLMProvider } from "./provider";
+import {
+  tokenCount,
+  type ChatMessage,
+  type LLMProvider,
+  type StreamOptions,
+} from "./provider";
 
 /**
  * Routes every call through llm-gateway (github.com/axon011/llm-gateway),
@@ -29,6 +34,7 @@ export class GatewayProvider implements LLMProvider {
   async *streamChat(
     system: string,
     messages: ChatMessage[],
+    call: StreamOptions = {},
   ): AsyncIterable<string> {
     const base = this.opts.url ?? process.env.GATEWAY_URL;
     if (!base) throw new Error("GATEWAY_URL is not set");
@@ -37,6 +43,7 @@ export class GatewayProvider implements LLMProvider {
 
     const res = await fetch(`${base.replace(/\/$/, "")}/v1/chat/stream`, {
       method: "POST",
+      signal: call.signal,
       headers: {
         "content-type": "application/json",
         ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
@@ -47,6 +54,7 @@ export class GatewayProvider implements LLMProvider {
         // Only sent when set, so unset options keep the provider's defaults.
         ...(temperature !== undefined ? { temperature } : {}),
         ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
+        ...(call.maxOutputTokens ? { max_tokens: call.maxOutputTokens } : {}),
         messages: [
           { role: "system", content: system },
           ...messages.map((m) => ({ role: m.role, content: m.content })),
@@ -66,8 +74,17 @@ export class GatewayProvider implements LLMProvider {
       } else if (ev.event === "error") {
         const { status, detail } = ev.data as { status?: number; detail?: string };
         throw new Error(`Gateway upstream error ${status}: ${detail}`);
+      } else if (ev.event === "done") {
+        // `done` carries usage + cost; the gateway ledgers it too, and the
+        // tutor's own spend cap counts the same tokens.
+        const usage = (ev.data as { usage?: Record<string, unknown> }).usage;
+        if (usage) {
+          call.onUsage?.({
+            inputTokens: tokenCount(usage.input_tokens),
+            outputTokens: tokenCount(usage.output_tokens),
+          });
+        }
       }
-      // `done` carries usage + cost; the gateway already ledgered it.
     }
   }
 }

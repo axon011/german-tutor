@@ -1,5 +1,11 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import type { ChatMessage, LLMProvider } from "./provider";
+import {
+  tokenCount,
+  type ChatMessage,
+  type LLMProvider,
+  type StreamOptions,
+  type Usage,
+} from "./provider";
 
 /**
  * Local-dev provider: talks to the `claude` CLI (Claude Code OAuth) over ONE
@@ -63,6 +69,7 @@ export class ClaudeCodeProvider implements LLMProvider {
   async *streamChat(
     system: string,
     messages: ChatMessage[],
+    call: StreamOptions = {},
   ): AsyncIterable<string> {
     const release = await this.acquire();
     try {
@@ -70,7 +77,7 @@ export class ClaudeCodeProvider implements LLMProvider {
         const fresh = !this.canReuse(system, messages);
         let yieldedAny = false;
         try {
-          for await (const chunk of this.runTurn(system, messages, fresh)) {
+          for await (const chunk of this.runTurn(system, messages, fresh, call)) {
             yieldedAny = true;
             yield chunk;
           }
@@ -113,7 +120,9 @@ export class ClaudeCodeProvider implements LLMProvider {
     system: string,
     messages: ChatMessage[],
     fresh: boolean,
+    call: StreamOptions,
   ): AsyncIterable<string> {
+    call.signal?.throwIfAborted();
     if (fresh) {
       this.dropSession();
       this.session = new Session({
@@ -131,6 +140,10 @@ export class ClaudeCodeProvider implements LLMProvider {
 
     let reply = "";
     let completed = false;
+    // A client that hung up must not keep the CLI generating: killing the
+    // child fails the turn queue, which ends this loop with an error.
+    const onAbort = () => this.dropSession();
+    call.signal?.addEventListener("abort", onAbort, { once: true });
     try {
       for await (const chunk of session.turn(
         payload,
@@ -140,7 +153,9 @@ export class ClaudeCodeProvider implements LLMProvider {
         yield chunk;
       }
       completed = true;
+      if (session.lastUsage) call.onUsage?.(session.lastUsage);
     } finally {
+      call.signal?.removeEventListener("abort", onAbort);
       // An abandoned turn (consumer broke out early, timeout, crash) leaves the
       // CLI mid-stream, so the session can no longer be trusted for reuse.
       if (!completed) this.dropSession();
@@ -215,6 +230,8 @@ class Session {
   /** History the CLI session is believed to hold, incl. its own replies. */
   history: ChatMessage[] = [];
   turns = 0;
+  /** Token counts from the last turn's `result` event, if it carried any. */
+  lastUsage: Usage | null = null;
 
   private readonly child: ChildProcessWithoutNullStreams;
   private stdoutBuffer = "";
@@ -281,6 +298,7 @@ class Session {
     const queue = new TurnQueue();
     this.current = queue;
     this.sawDelta = false;
+    this.lastUsage = null;
 
     // Per-turn only: no timer survives between turns.
     const timer = setTimeout(() => {
@@ -354,6 +372,15 @@ class Session {
           new Error(`claude CLI returned an error result: ${e.result ?? ""}`),
         );
       } else {
+        if (e.usage) {
+          this.lastUsage = {
+            inputTokens:
+              tokenCount(e.usage.input_tokens) +
+              tokenCount(e.usage.cache_read_input_tokens) +
+              tokenCount(e.usage.cache_creation_input_tokens),
+            outputTokens: tokenCount(e.usage.output_tokens),
+          };
+        }
         this.current.end(); // END OF TURN — stdin stays open
       }
     }

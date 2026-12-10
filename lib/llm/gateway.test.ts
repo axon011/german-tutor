@@ -54,9 +54,15 @@ describe("GatewayProvider", () => {
       url: "http://gw/",
       apiKey: "k",
     });
-    const chunks = await collect(p.streamChat("sys", [{ role: "user", content: "Hi" }]));
+    let usage: unknown = null;
+    const chunks = await collect(
+      p.streamChat("sys", [{ role: "user", content: "Hi" }], {
+        onUsage: (u) => (usage = u),
+      }),
+    );
 
     expect(chunks).toEqual(["Guten ", "Tag"]);
+    expect(usage).toEqual({ inputTokens: 9, outputTokens: 2 });
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe("http://gw/v1/chat/stream");
     expect((init.headers as Record<string, string>).authorization).toBe("Bearer k");
