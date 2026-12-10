@@ -14,9 +14,11 @@ out of them.*
 ## Hard constraints
 
 - **Budget ≈ €0.** Free tiers only: Vercel (hosting), Neon/Supabase (Postgres, slice 3),
-  Langfuse Cloud (tracing, slice 2), Gemini free-tier API (deployed LLM).
+  Langfuse Cloud (tracing, slice 2), Groq free-tier API (deployed LLM,
+  openai/gpt-oss-120b; Gemini kept as a fallback provider).
 - **Local dev LLM = Claude Code OAuth** via spawning the `claude` CLI (see below).
-  Vercel cannot run the CLI, so the deployment uses the Gemini provider.
+  Vercel cannot run the CLI, so the deployment uses the Groq provider
+  (or `gateway`: Groq through llm-gateway).
 - Ship in slices; the app must always be deployable. Never let it sit "90% done".
 
 ## Stack
@@ -29,20 +31,26 @@ Langfuse (slice 2+). Deploy: Vercel.
 
 ```
 app/
-├─ page.tsx                 chat page
-├─ layout.tsx
-└─ api/chat/route.ts        POST → provider.streamChat → SSE out
-components/
-├─ Chat.tsx                 message list + input, consumes SSE
-└─ MessageBubble.tsx
+├─ page.tsx                 5-tab app shell
+├─ api/chat/route.ts        thin: lib/routes/chat.ts (guard → provider → SSE out)
+├─ api/correct/route.ts     thin: lib/routes/correct.ts
+├─ api/guest/route.ts       issues the signed guest cookie
+└─ api/me/*                 signed-in store (Postgres), DELETE /api/me = delete my data
+components/                 Chat.tsx consumes SSE via lib/guard/client.ts
 lib/
+├─ guard/                   identity, limits, input rules, audit (docs/LEARNING.md)
+├─ routes/                  route handlers as plain functions (tested with fakes)
 ├─ llm/
 │  ├─ provider.ts           LLMProvider interface — THE seam. All LLM access goes
-│  │                        through it. streamChat(system, messages) → AsyncIterable<string>
+│  │                        through it. streamChat(system, messages, {signal,
+│  │                        maxOutputTokens, onUsage}) → AsyncIterable<string>
+│  ├─ groq.ts               HTTPS to Groq (deployment)
+│  ├─ gateway.ts            Groq through llm-gateway (traced + priced)
 │  ├─ claude-code.ts        spawns claude CLI (local dev)
-│  └─ gemini.ts             HTTPS to Gemini free tier (deployment)
+│  └─ gemini.ts             HTTPS to Gemini (fallback)
+├─ db/                      Drizzle schema + queries (Neon Postgres)
 └─ tutor-prompt.ts          system prompt
-.env.local                  LLM_PROVIDER=claude-code | gemini
+.env.local                  LLM_PROVIDER=claude-code | groq | gateway | gemini
 ```
 
 ### Claude Code CLI provider — known traps (from resume-tailor, do not rediscover)
@@ -84,9 +92,12 @@ Corrector — stream the Conversation reply immediately, corrections annotate 1�
 
 ## Slices
 
-1. **Deployed streaming chat** (CURRENT). One Conversation agent, SSE, chat UI,
-   ClaudeCodeProvider + GeminiProvider, Vercel deploy (e.g. tutor.aravindpradee.me).
-   No auth, no DB. Done = a real 10-minute German conversation on the live URL.
+Slices 1–3 are shipped and deployed at tutor.aravindpradee.me (Groq, GitHub
+sign-in, Neon Postgres, 44 lessons). The list below is the original plan,
+kept for the reasoning behind each slice.
+
+1. **Deployed streaming chat** (done). One Conversation agent, SSE, chat UI,
+   ClaudeCodeProvider + a hosted provider, Vercel deploy.
 2. **Parallel multi-agent turn.** Conversation + Corrector concurrent; inline error
    annotations (click highlighted span → explanation card); Langfuse per-agent spans.
    The Corrector's error records are the data source for slice 2.5 — design its JSON

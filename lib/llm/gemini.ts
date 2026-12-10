@@ -6,9 +6,9 @@ import {
 } from "./provider";
 
 /**
- * Deployment provider: Gemini free tier over plain HTTPS (no SDK dependency).
- * Used on Vercel, where the claude CLI cannot run. Streams via the
- * `streamGenerateContent?alt=sse` endpoint.
+ * Fallback provider: Gemini over plain HTTPS (no SDK dependency). The
+ * deployment runs on Groq (groq.ts); this stays working behind the same
+ * interface. Streams via the `streamGenerateContent?alt=sse` endpoint.
  */
 
 export interface GeminiOptions {
