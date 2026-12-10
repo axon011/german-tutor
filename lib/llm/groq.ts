@@ -1,4 +1,9 @@
-import type { ChatMessage, LLMProvider } from "./provider";
+import {
+  tokenCount,
+  type ChatMessage,
+  type LLMProvider,
+  type StreamOptions,
+} from "./provider";
 
 /**
  * Deployment provider: Groq free tier (no card required) over the
@@ -33,6 +38,7 @@ export class GroqProvider implements LLMProvider {
   async *streamChat(
     system: string,
     messages: ChatMessage[],
+    call: StreamOptions = {},
   ): AsyncIterable<string> {
     const apiKey = this.opts.apiKey ?? process.env.GROQ_API_KEY;
     if (!apiKey) throw new Error("GROQ_API_KEY is not set");
@@ -45,13 +51,16 @@ export class GroqProvider implements LLMProvider {
       // Only sent when set, so unset options keep Groq's defaults.
       ...(temperature !== undefined ? { temperature } : {}),
       ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
+      ...(call.maxOutputTokens
+        ? { max_completion_tokens: call.maxOutputTokens }
+        : {}),
       messages: [
         { role: "system", content: system },
         ...messages.map((m) => ({ role: m.role, content: m.content })),
       ],
     });
 
-    const res = await postWithRetry(apiKey, body);
+    const res = await postWithRetry(apiKey, body, call.signal);
     if (!res.ok || !res.body) {
       throw new Error(
         `Groq API error ${res.status}: ${(await res.text()).slice(0, 500)}`,
@@ -78,8 +87,18 @@ export class GroqProvider implements LLMProvider {
         } catch {
           continue;
         }
-        /* eslint-disable-next-line @typescript-eslint/no-explicit-any */
+        /* eslint-disable @typescript-eslint/no-explicit-any */
         const text = (ev as any).choices?.[0]?.delta?.content;
+        // Groq puts the token counts on the final chunk, under x_groq.usage
+        // (or `usage` in the OpenAI shape); either way it is the bill.
+        const usage = (ev as any).x_groq?.usage ?? (ev as any).usage;
+        /* eslint-enable @typescript-eslint/no-explicit-any */
+        if (usage && call.onUsage) {
+          call.onUsage({
+            inputTokens: tokenCount(usage.prompt_tokens),
+            outputTokens: tokenCount(usage.completion_tokens),
+          });
+        }
         if (typeof text === "string" && text) yield text;
       }
     }
@@ -91,10 +110,15 @@ export class GroqProvider implements LLMProvider {
  * POST exactly once more. Any other response — including a second 429 — is
  * returned as-is for the caller's error handling.
  */
-async function postWithRetry(apiKey: string, body: string): Promise<Response> {
+async function postWithRetry(
+  apiKey: string,
+  body: string,
+  signal?: AbortSignal,
+): Promise<Response> {
   const post = () =>
     fetch(ENDPOINT, {
       method: "POST",
+      signal,
       headers: {
         "content-type": "application/json",
         authorization: `Bearer ${apiKey}`,
@@ -110,6 +134,22 @@ async function postWithRetry(apiKey: string, body: string): Promise<Response> {
   }
   // Drain the 429 body so the connection can be reused.
   await res.body?.cancel();
-  await new Promise((r) => setTimeout(r, waitS * 1000 + RETRY_PAD_MS));
+  await abortableSleep(waitS * 1000 + RETRY_PAD_MS, signal);
   return post();
+}
+
+/** setTimeout that rejects as soon as `signal` aborts. */
+function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener(
+      "abort",
+      () => {
+        clearTimeout(timer);
+        reject(signal.reason);
+      },
+      { once: true },
+    );
+  });
 }

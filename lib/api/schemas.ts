@@ -8,6 +8,8 @@ import { z } from "zod";
 import { ERROR_TYPES } from "../corrector";
 import { getLesson } from "../curriculum";
 import { getFocusEntry } from "../focus";
+import { getLessonContent } from "../lessons";
+import { plausibleDay } from "../path/day";
 import { DAY_PATTERN } from "../path/types";
 import { CEFR_LEVELS } from "../tutor-prompt";
 
@@ -47,8 +49,14 @@ export const lessonIdSchema = z
   .max(80)
   .refine((id) => getFocusEntry(id) !== undefined, "Unknown lesson id");
 
-/** The learner's local calendar day, YYYY-MM-DD (learning path activity). */
-export const daySchema = z.string().regex(DAY_PATTERN);
+/**
+ * The learner's local calendar day, YYYY-MM-DD (learning path activity),
+ * clamped to a day that can be "today" somewhere (lib/path/day.ts).
+ */
+export const daySchema = z
+  .string()
+  .regex(DAY_PATTERN)
+  .transform((d) => plausibleDay(d, Date.now()));
 
 /** `day` is optional: only the beta learning path counts activity per day. */
 export const lessonActionSchema = z.object({
@@ -57,16 +65,28 @@ export const lessonActionSchema = z.object({
 });
 
 /** A quick-check submission; the lesson must exist in the path. */
-export const pathCheckSchema = z.object({
-  lessonId: z
-    .string()
-    .min(1)
-    .max(100)
-    .refine((id) => getLesson(id) !== undefined, "Unknown lesson id"),
-  correct: z.number().int().min(0).max(3),
-  total: z.union([z.literal(3), z.number().int().min(1).max(10)]),
-  day: daySchema,
-});
+export const pathCheckSchema = z
+  .object({
+    lessonId: z
+      .string()
+      .min(1)
+      .max(100)
+      .refine((id) => getLesson(id) !== undefined, "Unknown lesson id"),
+    correct: z.number().int().min(0).max(3),
+    total: z.number().int().min(1).max(10),
+    day: daySchema,
+  })
+  // The score is the client's claim, so it must at least be consistent: no
+  // more right answers than questions, and exactly as many questions as the
+  // lesson's quick check really has.
+  .refine((b) => b.correct <= b.total, "correct exceeds total")
+  .refine(
+    (b) => {
+      const n = getLessonContent(b.lessonId)?.check.length;
+      return n === undefined || b.total === n;
+    },
+    "total does not match the lesson's check",
+  );
 
 export const wordReviewSchema = z.object({
   id: z.uuid(),

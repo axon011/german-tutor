@@ -1,9 +1,14 @@
-import type { ChatMessage, LLMProvider } from "./provider";
+import {
+  tokenCount,
+  type ChatMessage,
+  type LLMProvider,
+  type StreamOptions,
+} from "./provider";
 
 /**
- * Deployment provider: Gemini free tier over plain HTTPS (no SDK dependency).
- * Used on Vercel, where the claude CLI cannot run. Streams via the
- * `streamGenerateContent?alt=sse` endpoint.
+ * Fallback provider: Gemini over plain HTTPS (no SDK dependency). The
+ * deployment runs on Groq (groq.ts); this stays working behind the same
+ * interface. Streams via the `streamGenerateContent?alt=sse` endpoint.
  */
 
 export interface GeminiOptions {
@@ -19,6 +24,7 @@ export class GeminiProvider implements LLMProvider {
   async *streamChat(
     system: string,
     messages: ChatMessage[],
+    call: StreamOptions = {},
   ): AsyncIterable<string> {
     const apiKey = this.opts.apiKey ?? process.env.GEMINI_API_KEY;
     if (!apiKey) throw new Error("GEMINI_API_KEY is not set");
@@ -28,12 +34,16 @@ export class GeminiProvider implements LLMProvider {
       `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`,
       {
         method: "POST",
+        signal: call.signal,
         headers: {
           "content-type": "application/json",
           "x-goog-api-key": apiKey,
         },
         body: JSON.stringify({
           system_instruction: { parts: [{ text: system }] },
+          ...(call.maxOutputTokens
+            ? { generationConfig: { maxOutputTokens: call.maxOutputTokens } }
+            : {}),
           contents: messages.map((m) => ({
             role: m.role === "assistant" ? "model" : "user",
             parts: [{ text: m.content }],
@@ -51,6 +61,7 @@ export class GeminiProvider implements LLMProvider {
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffered = "";
+    let usage: { inputTokens: number; outputTokens: number } | null = null;
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
@@ -67,12 +78,22 @@ export class GeminiProvider implements LLMProvider {
         } catch {
           continue;
         }
-        /* eslint-disable-next-line @typescript-eslint/no-explicit-any */
+        /* eslint-disable @typescript-eslint/no-explicit-any */
         const parts = (ev as any).candidates?.[0]?.content?.parts ?? [];
+        // Every chunk repeats the running totals; the last one is the bill.
+        const meta = (ev as any).usageMetadata;
+        /* eslint-enable @typescript-eslint/no-explicit-any */
+        if (meta) {
+          usage = {
+            inputTokens: tokenCount(meta.promptTokenCount),
+            outputTokens: tokenCount(meta.candidatesTokenCount),
+          };
+        }
         for (const part of parts) {
           if (typeof part.text === "string" && part.text) yield part.text;
         }
       }
     }
+    if (usage) call.onUsage?.(usage);
   }
 }

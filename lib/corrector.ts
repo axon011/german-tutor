@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { LLMProvider } from "./llm/provider";
+import type { LLMProvider, StreamOptions } from "./llm/provider";
 import type { CefrLevel } from "./tutor-prompt";
 
 /**
@@ -104,16 +104,29 @@ export async function runCorrector(
   level: CefrLevel,
   message: string,
   context?: string,
+  call: StreamOptions & {
+    /** Told when the call failed, so the caller can audit it as an error. */
+    onFailure?: (err: unknown) => void;
+    /** The raw model output, for usage estimates when none was reported. */
+    onRaw?: (raw: string) => void;
+  } = {},
 ): Promise<CorrectionError[]> {
+  const { onFailure, onRaw, ...streamOpts } = call;
   const userTurn = context
     ? `Tutor's previous message (context only, do not analyze): "${context}"\n\nLearner message:\n${message}`
     : message;
   try {
     let raw = "";
-    for await (const chunk of provider.streamChat(correctorSystemPrompt(level), [
-      { role: "user", content: userTurn },
-    ])) {
-      raw += chunk;
+    try {
+      for await (const chunk of provider.streamChat(
+        correctorSystemPrompt(level),
+        [{ role: "user", content: userTurn }],
+        streamOpts,
+      )) {
+        raw += chunk;
+      }
+    } finally {
+      onRaw?.(raw);
     }
 
     // Validate per item, not per response: one error with an off-list `type`
@@ -136,6 +149,7 @@ export async function runCorrector(
       .filter((e) => e.correction.trim() !== e.span.trim())
       .slice(0, 10);
   } catch (err) {
+    onFailure?.(err);
     // A 429 (free-tier tokens/min, shared with the chat) is otherwise
     // indistinguishable from "no mistakes" — give it its own log line.
     if (err instanceof Error && err.message.includes("429")) {

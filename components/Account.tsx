@@ -99,6 +99,20 @@ function AccountMenu({
   const rootRef = useRef<HTMLDivElement>(null);
   const handle = user.login ? `@${user.login}` : (user.name ?? "Account");
 
+  async function deleteMyData() {
+    setOpen(false);
+    const ok = window.confirm(
+      "Delete your account and everything stored with it (mistakes, lessons, review cards, usage log)? This cannot be undone.",
+    );
+    if (!ok) return;
+    const res = await fetch("/api/me", { method: "DELETE" }).catch(() => null);
+    if (!res?.ok) {
+      window.alert("Deleting your data failed. Please try again.");
+      return;
+    }
+    await signOut();
+  }
+
   useEffect(() => {
     if (!open) return;
     const onPointer = (e: PointerEvent) => {
@@ -163,6 +177,14 @@ function AccountMenu({
             className="focus-ring font-display hover:bg-gold hover:text-gold-ink w-full px-3 py-2.5 text-left text-[11px] font-semibold tracking-[0.12em] uppercase"
           >
             Sign out
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={deleteMyData}
+            className="focus-ring font-display text-danger hover:bg-danger/10 border-line w-full border-t px-3 py-2.5 text-left text-[11px] font-semibold tracking-[0.12em] uppercase"
+          >
+            Delete my data
           </button>
         </div>
       )}
